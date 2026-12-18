@@ -37,6 +37,45 @@ public final class Classifier {
     public static final int TH_STANDARD = 4;
     public static final int TH_LOOSE = 6;
 
+    /** 按 App 覆盖灵敏度：跟随全局。 */
+    public static final int APP_DEFAULT = -2;
+    /** 按 App 覆盖灵敏度：不拦截（该 App 所有通知直接放行）。 */
+    public static final int APP_OFF = -1;
+
+    /**
+     * 解析「按 App 覆盖灵敏度」配置（每行 包名=loose|standard|strict|off，支持中文别名）。
+     * 找不到匹配的包名返回 APP_DEFAULT。
+     */
+    public static int appThreshold(String overrides, String pkg) {
+        if (overrides == null || pkg == null) return APP_DEFAULT;
+        String p = pkg.trim().toLowerCase(Locale.ROOT);
+        if (p.isEmpty()) return APP_DEFAULT;
+        for (String line : overrides.split("\\r?\\n")) {
+            String s = line.trim();
+            if (s.isEmpty() || s.startsWith("#")) continue;
+            int i = s.indexOf('=');
+            if (i <= 0) continue;
+            if (!s.substring(0, i).trim().toLowerCase(Locale.ROOT).equals(p)) continue;
+            String m = s.substring(i + 1).trim().toLowerCase(Locale.ROOT);
+            if (m.equals("off") || m.equals("disable") || m.equals("关闭") || m.equals("不拦截") || m.equals("0")) return APP_OFF;
+            if (m.equals("loose") || m.equals("low") || m.equals("宽松") || m.equals("6")) return TH_LOOSE;
+            if (m.equals("strict") || m.equals("严格") || m.equals("2")) return TH_STRICT;
+            if (m.equals("standard") || m.equals("std") || m.equals("标准") || m.equals("4")) return TH_STANDARD;
+            return APP_DEFAULT;
+        }
+        return APP_DEFAULT;
+    }
+
+    /**
+     * 免打扰时段判断：startMin / endMin 为当天 0 点起的分钟数（如 23:00 = 1380）。
+     * 支持跨零点的时段（start > end，如 23:00–07:00）；任一为负或 start == end 视为未设置。
+     */
+    public static boolean inQuietWindow(int startMin, int endMin, int nowMin) {
+        if (startMin < 0 || endMin < 0 || startMin == endMin) return false;
+        if (startMin < endMin) return nowMin >= startMin && nowMin < endMin;
+        return nowMin >= startMin || nowMin < endMin;
+    }
+
     /** 内置弱信号词：单独命中(+2)不够，和别的信号叠加才拦。 */
     private static final String[] WEAK_WORDS = {
             "上新", "新品", "推荐", "热点", "资讯", "快讯", "头条", "惊喜", "签到",

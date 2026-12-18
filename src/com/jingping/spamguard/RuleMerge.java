@@ -2,6 +2,7 @@ package com.jingping.spamguard;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
 
@@ -100,6 +101,34 @@ public final class RuleMerge {
         Map<String, String> out = new HashMap<String, String>();
         for (String k : KEYS) out.put(k, b.get(k).toString());
         return out;
+    }
+
+    /** 文本整理：去首尾空白、去空行、忽略大小写去重，保留首次出现顺序（v1.8 规则工具箱）。 */
+    public static String dedupe(String raw) {
+        if (raw == null) return "";
+        LinkedHashSet<String> seen = new LinkedHashSet<String>();
+        StringBuilder sb = new StringBuilder();
+        for (String line : raw.split("\\r?\\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            String k = t.toLowerCase(Locale.ROOT);
+            if (seen.add(k)) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(t);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 统计非空、非注释行数（用于规则计数显示）。 */
+    public static int lineCount(String raw) {
+        if (raw == null) return 0;
+        int n = 0;
+        for (String line : raw.split("\\r?\\n")) {
+            String t = line.trim();
+            if (!t.isEmpty() && !t.startsWith("#")) n++;
+        }
+        return n;
     }
 
     /** 统计同时出现在两份名单里的条目数（忽略大小写），用于导入后的冲突提示。 */

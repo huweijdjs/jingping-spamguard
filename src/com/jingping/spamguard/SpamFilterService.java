@@ -15,12 +15,15 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.Locale;
 
 /**
- * 监听系统新通知：交给 Classifier 判定。
- *   拦截 -> cancelNotification() 撤掉，并记一条拦截日志（带渠道 ID / 渠道名 / 命中原因）。
+ * 监听系统新通知：交给 Classifier 判定（v1.8）。
+ *   拦截 -> cancelNotification() 撤掉，并记一条拦截日志（带渠道 ID / 渠道名 / 命中原因 / 评分 / 类别）。
+ *   观察模式 / 免打扰时段 -> 本该拦截的只记录（obs=1，不撤、不计入拦截数）。
+ *   重复推送节流 -> 本来已放行的普通通知，同一 App 同一渠道 10 分钟内第 6 条起拦截。
  *   放行 -> 记入「最近放行」环形列表（最多 40 条），供用户在 App 里点「这是垃圾」反向学习该渠道。
  * 需要用户在「通知使用权」里手动勾选本应用，系统才会绑定此服务。
  */
@@ -32,11 +35,28 @@ public class SpamFilterService extends NotificationListenerService {
     public static final int MAX_LOG = 150;
     public static final int MAX_ALLOW = 40;
 
+    private final Throttle throttle = new Throttle();
+    private long lastEventWrite = 0L;
+
     @Override
     public void onListenerConnected() {
         super.onListenerConnected();
         try {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean("connected", true)
+                    .putLong("connected_at", System.currentTimeMillis())
+                    .apply();
             sendBroadcast(new Intent(ACTION_CONNECTED).setPackage(getPackageName()));
+        } catch (Throwable ignore) {}
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        super.onListenerDisconnected();
+        try {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean("connected", false)
+                    .apply();
         } catch (Throwable ignore) {}
     }
 
@@ -44,18 +64,21 @@ public class SpamFilterService extends NotificationListenerService {
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null) return;
         try {
-            if (sbn.getPackageName().equals(getPackageName())) return;
+            String pkg = sbn.getPackageName();
+            if (pkg.equals(getPackageName())) return;
 
             SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            touchLastEvent(sp, now);
             if (!sp.getBoolean("enabled", true)) return;
 
             Notification n = sbn.getNotification();
             if (n == null) return;
 
             // 来电、闹钟、日程事件直接放行，不参与垃圾判定
-            String cat = n.category;
+            String cat = n.category == null ? "" : n.category;
             if ("call".equals(cat) || "alarm".equals(cat) || "event".equals(cat)) {
-                sp.edit().putLong("allowed", sp.getLong("allowed", 0L) + 1L).apply();
+                bumpAllowed(sp);
                 return;
             }
 
@@ -78,6 +101,15 @@ public class SpamFilterService extends NotificationListenerService {
                 channelName = channelNameOf(cid);
             }
 
+            // 按 App 覆盖灵敏度（v1.8）：off 整个 App 放行；其余用覆盖阈值
+            String overrides = sp.getString("app_overrides", "");
+            int appTh = Classifier.appThreshold(overrides, pkg);
+            if (appTh == Classifier.APP_OFF) {
+                bumpAllowed(sp);
+                broadcastLog();
+                return;
+            }
+
             Classifier.Rules rules = Classifier.Rules.parse(
                     sp.getString("blacklist", Defaults.BLACKLIST),
                     sp.getString("whitelist", Defaults.WHITELIST),
@@ -87,14 +119,45 @@ public class SpamFilterService extends NotificationListenerService {
                     sp.getString("chanblock", ""),
                     sp.getString("chanallow", ""));
             int threshold = sp.getInt("threshold", Classifier.TH_STANDARD);
+            int effTh = appTh == Classifier.APP_DEFAULT ? threshold : appTh;
 
             Classifier.Verdict v = Classifier.classify(
-                    rules, sbn.getPackageName(), title, text, channel, channelName, cat, threshold);
+                    rules, pkg, title, text, channel, channelName, cat, effTh);
 
-            if (v.block) {
-                cancelNotification(sbn.getKey());
-                recordBlocked(sp, sbn.getPackageName(), title, text, channel, channelName,
-                        v.reason == null ? "" : v.reason);
+            boolean shouldBlock = v.block;
+            String hitReason = v.reason;
+            int score = v.score;
+
+            // 重复推送节流（v1.8）：只对「评分不足 / 无特征」而被放行的普通通知生效
+            if (!shouldBlock && sp.getBoolean("throttle_enabled", true)
+                    && (v.reason == null || v.reason.startsWith("评分不足"))) {
+                String key = pkg + "|" + (channel.isEmpty() ? "*" : channel);
+                if (throttle.shouldThrottle(key, now,
+                        Throttle.WINDOW_MIN * 60_000L, Throttle.LIMIT)) {
+                    shouldBlock = true;
+                    hitReason = "重复推送节流（同渠道 10 分钟内第 6 条）";
+                    score = 99;
+                }
+            }
+
+            if (shouldBlock) {
+                boolean observe = sp.getBoolean("observe_mode", false);
+                boolean quiet = false;
+                int qs = sp.getInt("quiet_start", -1);
+                int qe = sp.getInt("quiet_end", -1);
+                if (qs >= 0 && qe >= 0) {
+                    Calendar c = Calendar.getInstance();
+                    int nowMin = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+                    quiet = Classifier.inQuietWindow(qs, qe, nowMin);
+                }
+                String reason = hitReason == null ? "" : hitReason;
+                if (observe || quiet) {
+                    if (quiet) reason = "免打扰·" + reason;
+                    recordLog(sp, pkg, title, text, channel, channelName, reason, score, cat, true);
+                } else {
+                    cancelNotification(sbn.getKey());
+                    recordLog(sp, pkg, title, text, channel, channelName, reason, score, cat, false);
+                }
                 broadcastLog();
             } else {
                 bumpAllowed(sp);
@@ -102,7 +165,7 @@ public class SpamFilterService extends NotificationListenerService {
                 boolean trusted = v.reason != null
                         && (v.reason.startsWith("白名单") || v.reason.startsWith("渠道白名单"));
                 if (!trusted) {
-                    recordAllowed(sp, sbn.getPackageName(), title, text, channel, channelName,
+                    recordAllowed(sp, pkg, title, text, channel, channelName,
                             v.reason == null ? "无特征" : v.reason);
                 }
                 broadcastLog();
@@ -110,6 +173,15 @@ public class SpamFilterService extends NotificationListenerService {
         } catch (Throwable t) {
             // 监听服务里绝不能抛异常，否则可能被系统解绑
         }
+    }
+
+    /** 记录「服务还活着」：最多每分钟写一次，用于 App 内自检显示最近监听活动时间。 */
+    private void touchLastEvent(SharedPreferences sp, long now) {
+        if (now - lastEventWrite < 60_000L) return;
+        lastEventWrite = now;
+        try {
+            sp.edit().putLong("last_event", now).apply();
+        } catch (Throwable ignore) {}
     }
 
     private void broadcastLog() {
@@ -164,8 +236,9 @@ public class SpamFilterService extends NotificationListenerService {
         } catch (Throwable ignore) {}
     }
 
-    private void recordBlocked(SharedPreferences sp, String pkg, String title, String text,
-                               String ch, String chn, String hit) {
+    /** 写入一条日志；observe=true 表示观察模式/免打扰时段「本该拦截但未撤」。 */
+    private void recordLog(SharedPreferences sp, String pkg, String title, String text,
+                           String ch, String chn, String hit, int score, String cat, boolean observe) {
         try {
             JSONArray arr = new JSONArray(sp.getString("log", "[]"));
             JSONObject o = new JSONObject();
@@ -174,24 +247,28 @@ public class SpamFilterService extends NotificationListenerService {
             o.put("title", cut(title, 80));
             o.put("text", cut(text, 120));
             o.put("hit", hit);
+            o.put("sc", score);
+            if (cat != null && !cat.isEmpty()) o.put("cat", cut(cat, 24));
             o.put("ch", cut(ch, 120));
             o.put("chn", cut(chn, 60));
+            if (observe) o.put("obs", 1);
 
             JSONArray out = new JSONArray();
             out.put(o);
             for (int i = 0; i < arr.length() && out.length() < MAX_LOG; i++) out.put(arr.get(i));
 
-            // v1.6：按本地日期给「今日拦截」计数（跨天自动归零）
-            String today = new SimpleDateFormat("yyyyMMdd", Locale.getDefault())
-                    .format(new Date(System.currentTimeMillis()));
-            long dayCount = today.equals(sp.getString("day_key", ""))
-                    ? sp.getLong("day_blocked", 0L) + 1L : 1L;
-            sp.edit()
-              .putString("log", out.toString())
-              .putLong("blocked", sp.getLong("blocked", 0L) + 1L)
-              .putString("day_key", today)
-              .putLong("day_blocked", dayCount)
-              .apply();
+            SharedPreferences.Editor ed = sp.edit().putString("log", out.toString());
+            if (!observe) {
+                // v1.6：按本地日期给「今日拦截」计数（跨天自动归零）；观察条目不计数
+                String today = new SimpleDateFormat("yyyyMMdd", Locale.getDefault())
+                        .format(new Date(System.currentTimeMillis()));
+                long dayCount = today.equals(sp.getString("day_key", ""))
+                        ? sp.getLong("day_blocked", 0L) + 1L : 1L;
+                ed.putLong("blocked", sp.getLong("blocked", 0L) + 1L)
+                  .putString("day_key", today)
+                  .putLong("day_blocked", dayCount);
+            }
+            ed.apply();
         } catch (Throwable ignore) {}
     }
 
