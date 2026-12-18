@@ -44,6 +44,10 @@ if [ ! -f "$KS" ] && [ -n "${KEYSTORE_B64:-}" ]; then
     # 可选：CI 环境用仓库 Secret（KEYSTORE_B64 = base64 -w0 debug.keystore）还原同一签名密钥
     printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS" || rm -f "$KS"
 fi
+if [ ! -f "$KS" ] && [ -f "$PROJ/signing/debug.keystore.b64" ]; then
+    # 仓库内置的调试签名密钥（与本地 v1.1–v1.8 同一证书），保证 CI 产出的 APK 可直接覆盖安装
+    base64 -d "$PROJ/signing/debug.keystore.b64" > "$KS"
+fi
 if [ ! -f "$KS" ]; then
     "$KEYTOOL" -genkeypair -keystore "$KS" -alias jingping \
         -keyalg RSA -keysize 2048 -validity 10000 \
