@@ -45,7 +45,7 @@ fi
 
 echo "[7/7] apksigner ..."
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
-    --out "$DIST/净屏-v1.6.apk" "$BUILD/app.aligned.apk"
-"$BT/apksigner" verify --print-certs "$DIST/净屏-v1.6.apk" | head -4
-echo "OK -> $DIST/净屏-v1.6.apk"
-ls -la "$DIST/净屏-v1.6.apk"
+    --out "$DIST/净屏-v1.7.apk" "$BUILD/app.aligned.apk"
+"$BT/apksigner" verify --print-certs "$DIST/净屏-v1.7.apk" | head -4
+echo "OK -> $DIST/净屏-v1.7.apk"
+ls -la "$DIST/净屏-v1.7.apk"
