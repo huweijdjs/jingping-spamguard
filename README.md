@@ -23,7 +23,7 @@
 | 11 | 测试台升级 | 测试台新增「包名」「系统类别」输入 + 「选择已安装 App 填入包名」；判定走应用黑白名单、按 App 覆盖、系统类别；结果下方出现一键写入按钮（误拦 → 放行此渠道 / 此 App；这是垃圾 → 拦截此渠道 / 此 App），写入前弹确认框，默认测试包名 `com.test.app` 会拒绝写入 | 编译通过；真机交互**未验证** |
 | 12 | 规则导入增强 | ① 新增「从文件选择规则（.txt / .json）」：`ACTION_OPEN_DOCUMENT` 系统文件选择器，**不加任何存储权限**，UTF-8 读入（≤300 KB，去 BOM）；② 导入改为先弹「导入预览（尚未写入）」逐类列出将新增 / 跳过的条数与冲突提示，点「确认导入」才写入（可撤回）；③ JSON 除本应用字段外，支持按常见字段名递归识别（`blacklist` / `whitelist` / `keywords` / `safewords` / `channels` 下 `allow`/`block`、`{"包名": true}` 布尔表、`{"包名": ["渠道"]}` 渠道表等），认不出的键不猜 | 编译通过；JVM 无 `org.json` 无法给这段加单测，真机**未验证** |
 | 13 | 规则管理工具 | 规则卡片新增：「去重并计数」（7 个编辑框一起 trim + 忽略大小写去重，Toast 报前后行数，不自动保存）、「查找规则词」（在 7 类规则中查找并列出命中分类，最多 30 条）、「管理渠道黑名单 / 白名单」（合并列出两类渠道，点一条确认后从编辑框移除，保存后生效） | `TestFeatures`：`RuleMerge.dedupe / lineCount` 5 条断言全过 |
-| 14 | GitHub Actions | 新增 `.github/workflows/android.yml`：push / PR 自动跑 `check.sh` + `build.sh`，上传 APK artifact；推送 `v*` 标签时自动 `gh release create` 把 `dist/*.apk` 挂到 Release。`build.sh` 适配 `ANDROID_HOME` / `ANDROID_SDK_ROOT`，并支持仓库 Secret `KEYSTORE_B64`（`base64 -w0 debug.keystore`）还原同一签名密钥 | 已在 GitHub 实际运行通过：Android CI run #4（commit `6225ba5`）`conclusion=success`，check.sh 5 步 + build.sh + 上传 artifact 全部成功 |
+| 14 | GitHub Actions 与 Release | `.github/workflows/android.yml`：push / PR 自动跑 `check.sh` + `build.sh` 并上传 APK artifact；main 分支推送时读取 `AndroidManifest.xml` 的 `versionName`，自动创建 `v版本号` 标签与 Release，附 ASCII 文件名 `jingping-v版本号.apk`，已有同名资源则跳过；推 `v*` 标签也发 Release。`build.sh` 适配 `ANDROID_HOME` / `ANDROID_SDK_ROOT`；仓库 `signing/debug.keystore.b64` 内置调试签名密钥（Secret `KEYSTORE_B64` 优先），保证 CI 与本地同证书 `ba2df1b0…9ce8` | 已实际运行通过：Android CI run #7（commit `a0edf2b`）`success`；Release `v1.8` 已重建并附 `jingping-v1.8.apk`（66,131 字节，下载后 `apksigner` 验签证书 SHA-256 `ba2df1b0…9ce8`，可覆盖 v1.1–v1.7） |
 | 15 | ColorOS 自检与深链 | 状态卡片新增「自检 & 系统设置」：显示通知使用权、监听服务是否已连接及连接时间（服务 `onListenerConnected/Disconnected` 写 `connected/connected_at`）、最近监听到通知的时间（`last_event`，每分钟最多写一次，避免多写盘）、拦截开关 / 观察模式；弹窗按钮「应用详情」`ACTION_APPLICATION_DETAILS_SETTINGS`、「电池优化」`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`，打不开时 Toast 提示手动路径 | 编译通过；Intent 在 ColorOS 上的实际落点**未验证** |
 | 16 | 首次安装引导 | 4 步向导（仅新装或未完成时出现，状态存 `onboard_step` / `onboard_done`）：1/4 授权（去开启→返回自动进下一步）→ 2/4 防杀（打开应用详情 / 下一步 / 跳过）→ 3/4 自检（实时状态）→ 4/4 试测（展开测试台并滚过去）。风险卡片有「重新查看上手指引」 | 编译通过；真机流程**未验证** |
 | 17 | 真机联调 | **未完成**：云主机无 KVM 跑不了模拟器，Windows 笔记本 `adb devices` 为空，无法实机安装抓日志。已写「九、真机验收清单」供主人按步骤反馈；若把手机开 USB 调试连上 Windows 笔记本可继续实机联调 | 见验收清单 |
@@ -90,14 +90,14 @@
 
 ## 一、安装与开启（一次就好）
 
-1. 装 `dist/净屏-v1.8.apk`（或从 GitHub Actions / Release 下载；见下方说明）；手机里已有 v1.1–v1.7：直接覆盖安装（同一签名，证书 SHA-256 `ba2df1b0…9ce8`）。若之前装的是 v1.0：签名不同，需先卸载再装。
+1. 装 `dist/净屏-v1.8.apk`，或从 GitHub Releases 的 `v1.8` 下载 `jingping-v1.8.apk`；两者同为 66,131 字节、同一证书（SHA-256 `ba2df1b0…9ce8`），手机里已有 v1.1–v1.7：直接覆盖安装。若之前装的是 v1.0：签名不同，需先卸载再装。
 2. 打开「净屏」→ 首次进入会出现 4 步上手指引：授权 → 防杀 → 自检 → 试测；也可以在标题下「上手指引」按钮或风险卡片里重新打开。
 3. 授权：点「去开启」→ 在系统列表里找到「净屏」→ 打开开关 → 弹窗点「允许」→ 返回。
 4. 回到「净屏」，顶部变成绿色「通知使用权：已开启」，拦截开关保持「已开启」即可。
 
 > ColorOS 的「通知使用权」入口一般在：设置 → 通知与状态栏 → 通知使用权 / 特殊应用权限。
 
-**关于 GitHub Actions 产物的签名**：workflow 里 `build.sh` 若找不到 `debug.keystore` 会新生成一个随机密钥——那样构建出的 APK 签名与本地发布的 v1.8 不同，不能直接覆盖安装。要让 Actions 产物与本地同签名：把本地 `debug.keystore` 做 `base64 -w0 debug.keystore`，存到仓库「Settings → Secrets and variables → Actions」新建 Secret `KEYSTORE_B64`，workflow 里的 `build.sh` 会自动还原它；未设置时也能构建，只是签名不同（需卸载重装）。
+**关于 GitHub Actions 产物的签名**：仓库内置 `signing/debug.keystore.b64`（本地调试密钥的 base64），`build.sh` 在找不到 `debug.keystore` 且未提供 Secret 时会自动还原它，因此 CI 构建与 Release 里的 `jingping-v1.8.apk` 与本地发布证书一致，可直接覆盖 v1.1–v1.7。若以后想更换密钥：把新 `debug.keystore` 做 `base64 -w0` 存到仓库「Settings → Secrets and variables → Actions」的 Secret `KEYSTORE_B64`，它的优先级高于仓库内置密钥。注意：该密钥是自签名调试用途、口令写在 `build.sh`，只适合个人侧载分发，不用于应用商店等对密钥保密有要求的场景。
 
 ## 二、界面
 
@@ -142,20 +142,22 @@
 ```
 bash check.sh                                        # 5 步检查：单测 82 + 合并 11 + 审查基准 + 沙盘 39 + v1.8 单测 38（只需 JDK 17）
 JAVA_HOME=/home/user/jdk17 bash build.sh             # 构建 dist/净屏-v1.8.apk（需要 Android SDK）
-KEYSTORE_B64="$(base64 -w0 debug.keystore)"          # 可选：CI 用同一签名密钥
+KEYSTORE_B64="$(base64 -w0 debug.keystore)"          # 可选：覆盖仓库内置密钥（默认已用 signing/debug.keystore.b64）
 ```
 
 - 依赖：`platforms/android-35/android.jar`、`build-tools/35.0.0`（aapt2 / d8 / zipalign / apksigner）和 JDK 17。`build.sh` 会按 `ANDROID_SDK` → `ANDROID_HOME` → `ANDROID_SDK_ROOT` → `/home/user/android-sdk` 顺序找 SDK，按 `JAVA_HOME` → `/home/user/jdk17` 找 JDK。
 - 构建流程：aapt2 compile res → aapt2 link（带 res.zip）→ javac（Java 8 字节码）→ d8 → zip 进 classes.dex → zipalign → apksigner。
-- 仓库只存放源码与脚本，不含二进制 `dist/*.apk` 与签名密钥 `debug.keystore`；APK 用 `build.sh` 生成，`debug.keystore` 在首次构建时自动创建。CI 的 `.github/workflows/android.yml` 在 push / PR 时跑 `check.sh` + `build.sh` 并上传 artifact；推送 `v*` 标签时用 `gh release create` 把 APK 挂到 Release（v1.8 的 4 次 push 均已跑通，run #4 为 `success`）。
+- 仓库只存放源码、脚本与调试签名密钥的 base64（`signing/debug.keystore.b64`），不含二进制 `dist/*.apk`；APK 用 `build.sh` 生成，本地 `debug.keystore` 不存在时依次尝试 Secret `KEYSTORE_B64` → 内置 `signing/debug.keystore.b64` → 临时生成。CI 的 `.github/workflows/android.yml` 在 push / PR 时跑 `check.sh` + `build.sh` 并上传 artifact；main 分支推送时读取 `AndroidManifest.xml` 的 `versionName`，若对应 Release 还没有 `jingping-v版本号.apk` 就创建（或重建）标签与 Release（run #7 成功，Release `v1.8` 已发布）。
 
 源码结构：
 
 ```
-.github/workflows/android.yml   CI：检查 + 构建 + 上传 APK；v* 标签自动发 Release
+.github/workflows/android.yml   CI：检查 + 构建 + 上传 APK；main 上按版本号自动发/重建 Release
 AndroidManifest.xml
 check.sh                  一键检查：5 步（单测 → 合并单测 → 审查基准 → 沙盘 → v1.8 新功能单测）
 build.sh                  构建 APK（含 res 编译、可选 KEYSTORE_B64）
+signing/
+  debug.keystore.b64      调试签名密钥 base64（与本地 v1.1–v1.8 同证书，供 CI 还原）
 res/
   drawable/ic_launcher_foreground.xml   自绘图标前景（盾牌 + 斜杠）
   mipmap-anydpi-v26/ic_launcher.xml     自适应图标
@@ -173,7 +175,7 @@ tools/
   TestFeatures.java       v1.8 新功能单测 38 条（免打扰 / 按 App 覆盖 / 节流 / 规则整理）
   AuditRun.java           审查基准：正常 63 条（误封统计）+ 垃圾 51 条（漏拦统计）
   SimRun.java             沙盘回放：39 条通知流
-debug.keystore            签名密钥（v1.1 起长期保留，用于覆盖升级；不入仓）
+debug.keystore            本地签名密钥（v1.1 起长期保留，用于覆盖升级；不入仓）
 dist/净屏-v1.8.apk        本地构建产物（不入仓）
 ```
 
@@ -191,8 +193,9 @@ dist/净屏-v1.8.apk        本地构建产物（不入仓）
 | APK 元数据 | `aapt2 dump badging`：`versionCode=9` / `versionName=1.8`；`uses-permission` 0 个；图标 `res/mipmap-anydpi-v26/ic_launcher.xml`；APK 66,131 字节（SHA-256 `cc925944…9009`） |
 | 与 v1.1–v1.7 同签名可覆盖安装 | 证书 SHA-256 `ba2df1b0107015f24f716ce8c9e700efeca3871d9e2470d41e93122cbca69ce8` 一致 |
 | `classes.dex` 关键功能字符串 | 含 观察模式 / 免打扰时段 / 重复推送节流 / 按 App 覆盖灵敏度 / 导入预览 / 上手指引 / 自检 & 系统设置 / 显示更多 / ui_fold_ 等 |
-| GitHub Actions workflow | 已运行通过：Android CI run #4（`6225ba50`）`conclusion=success`（2026-12-19 06:26 CST 起），含 5 步检查、构建 APK 与上传 artifact |
-| 从 GitHub 克隆源码重新验证 | `git clone` 后 `check.sh` 5 步全部通过；`build.sh` 构建出 66,131 字节 APK（克隆环境未设 `KEYSTORE_B64`，因此用的是新生成密钥，签名与本地不同，属预期） |
+| GitHub Actions workflow | 已运行通过：Android CI run #7（`a0edf2b`）`conclusion=success`，含 5 步检查、构建 APK、上传 artifact 与发布/重建 Release；run #1 失败为早期缺 `res` 目录所致，已修复 |
+| GitHub Release `v1.8` | 已发布 `净屏 v1.8`，标签指向 `a0edf2b`；附 `jingping-v1.8.apk`（66,131 字节，SHA-256 `d48415ad…6d99`，下载实测 HTTP 200）；`apksigner` 验签证书 SHA-256 `ba2df1b0…9ce8`（与本地 v1.1–v1.7 相同，可覆盖安装）；`aapt2` 验包名 `com.jingping.spamguard`、`versionCode=9` / `versionName=1.8` |
+| 从 GitHub 克隆源码重新验证 | `git clone` 后 `check.sh` 5 步全部通过；无本地密钥时 `build.sh` 由内置 `signing/debug.keystore.b64` 还原密钥，构建出 66,131 字节 APK，证书 SHA-256 `ba2df1b0…9ce8`（与本地同签名） |
 | 图标 / 浅色主题 / 边到边 insets 在真机上的渲染 | **未验证** |
 | 应用勾选器、按 App 覆盖弹窗、免打扰弹窗、测试台写入、导入文件、导入预览、引导流程、自检 Intent 在真机上的点击与表现 | **未验证** |
 | 观察模式 / 免打扰 / 节流 / 按 App 覆盖在真机真实通知上的行为 | **未验证**（逻辑层 `TestFeatures` 通过，服务层是 Android 类无法在 JVM 跑） |
