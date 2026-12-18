@@ -1,0 +1,51 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="$(dirname "$ANDROID_HOME")/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" || true
+          fi
+          ls "$ANDROID_HOME/platforms/android-35/android.jar"
+          ls "$ANDROID_HOME/build-tools/35.0.0/aapt2"
+
+      - name: Run checks (5 steps, JDK only)
+        run: bash check.sh
+
+      - name: Build APK
+        run: bash build.sh
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jingping-apk-${{ github.sha }}
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Create GitHub Release on v* tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.apk --title "净屏 $GITHUB_REF_NAME" --generate-notes

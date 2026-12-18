@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 自绘图标：青绿色盾牌 + 斜杠（屏蔽垃圾通知） -->
+    <path
+        android:fillColor="#4FE0B8"
+        android:pathData="M54,22 L82,32 L82,53 C82,68 70,80 54,88 C38,80 26,68 26,53 L26,32 Z" />
+    <path
+        android:strokeColor="#0E1116"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:pathData="M36,78 L72,34" />
+</vector>
