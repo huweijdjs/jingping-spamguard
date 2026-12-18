@@ -177,7 +177,7 @@ public class MainActivity extends Activity {
         TextView title = mkText("净屏", 26, C_TXT);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         root.addView(title);
-        TextView sub = mkText("垃圾通知识别 v1.6 · 同一 App 内区分营销与正常消息 · 今日拦截 · 规则导入 · 可撤回", 12.5f, C_DIM);
+        TextView sub = mkText("垃圾通知识别 v1.7 · 卡片可折叠 · 同一 App 内区分营销与正常消息 · 今日拦截 · 规则导入 · 可撤回", 12.5f, C_DIM);
         sub.setPadding(0, dp(2), 0, 0);
         root.addView(sub);
 
@@ -497,6 +497,16 @@ public class MainActivity extends Activity {
         foot.setPadding(dp(4), dp(14), dp(4), 0);
         root.addView(foot);
 
+        // v1.7：卡片折叠 —— 默认只展开「今日拦截」，其余卡片收起为一行标题，点标题展开/收起
+        makeCollapsible(todayCard, "today", true);
+        makeCollapsible(sensCard, "sens", false);
+        makeCollapsible(testCard, "test", false);
+        makeCollapsible(logCard, "log", false);
+        makeCollapsible(allowCard, "allow", false);
+        makeCollapsible(ruleCard, "rules", false);
+        makeCollapsible(impCard, "import", false);
+        makeCollapsible(riskCard, "risk", false);
+
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(C_BG);
         sv.setFillViewport(true);
@@ -514,6 +524,57 @@ public class MainActivity extends Activity {
                 refreshToday();
             }
         };
+    }
+
+    // ---------- v1.7：卡片折叠 ----------
+
+    /** 折叠/展开一张卡片：藏掉除标题以外的全部内容，并把箭头/提示改成对应状态。 */
+    private void applyFold(LinearLayout body, TextView arrow, boolean open) {
+        body.setVisibility(open ? View.VISIBLE : View.GONE);
+        arrow.setText(open ? "收起 ▾" : "展开 ▸");
+        arrow.setTextColor(open ? C_DIM : C_ACC);
+    }
+
+    /**
+     * 把卡片第一个子 View（标题）改成可点击的折叠头：点标题展开/收起其余内容。
+     * 折叠状态存在本机 SharedPreferences（ui_fold_<id>），下次打开 App 保持上次的选择。
+     */
+    private void makeCollapsible(final LinearLayout card, final String id, boolean defaultOpen) {
+        if (card == null || card.getChildCount() < 2) return;
+        final View head = card.getChildAt(0);
+        card.removeViewAt(0);
+
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        while (card.getChildCount() > 0) {
+            View v = card.getChildAt(0);
+            card.removeViewAt(0);
+            body.addView(v);
+        }
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(2), dp(6), dp(2), dp(6));
+        if (head instanceof TextView) ((TextView) head).setPadding(0, 0, 0, 0);
+        header.addView(head, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView arrow = mkText("", 12.5f, C_ACC);
+        header.addView(arrow);
+
+        card.addView(header);
+        card.addView(body);
+
+        final String key = "ui_fold_" + id;
+        final boolean open0 = sp.getBoolean(key, defaultOpen);
+        applyFold(body, arrow, open0);
+        header.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean now = body.getVisibility() == View.VISIBLE;
+                applyFold(body, arrow, !now);
+                sp.edit().putBoolean(key, !now).apply();
+            }
+        });
     }
 
     private View sensBtn(Button b, final String label, final int th) {
