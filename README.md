@@ -23,7 +23,7 @@
 | 11 | 测试台升级 | 测试台新增「包名」「系统类别」输入 + 「选择已安装 App 填入包名」；判定走应用黑白名单、按 App 覆盖、系统类别；结果下方出现一键写入按钮（误拦 → 放行此渠道 / 此 App；这是垃圾 → 拦截此渠道 / 此 App），写入前弹确认框，默认测试包名 `com.test.app` 会拒绝写入 | 编译通过；真机交互**未验证** |
 | 12 | 规则导入增强 | ① 新增「从文件选择规则（.txt / .json）」：`ACTION_OPEN_DOCUMENT` 系统文件选择器，**不加任何存储权限**，UTF-8 读入（≤300 KB，去 BOM）；② 导入改为先弹「导入预览（尚未写入）」逐类列出将新增 / 跳过的条数与冲突提示，点「确认导入」才写入（可撤回）；③ JSON 除本应用字段外，支持按常见字段名递归识别（`blacklist` / `whitelist` / `keywords` / `safewords` / `channels` 下 `allow`/`block`、`{"包名": true}` 布尔表、`{"包名": ["渠道"]}` 渠道表等），认不出的键不猜 | 编译通过；JVM 无 `org.json` 无法给这段加单测，真机**未验证** |
 | 13 | 规则管理工具 | 规则卡片新增：「去重并计数」（7 个编辑框一起 trim + 忽略大小写去重，Toast 报前后行数，不自动保存）、「查找规则词」（在 7 类规则中查找并列出命中分类，最多 30 条）、「管理渠道黑名单 / 白名单」（合并列出两类渠道，点一条确认后从编辑框移除，保存后生效） | `TestFeatures`：`RuleMerge.dedupe / lineCount` 5 条断言全过 |
-| 14 | GitHub Actions | 新增 `.github/workflows/android.yml`：push / PR 自动跑 `check.sh` + `build.sh`，上传 APK artifact；推送 `v*` 标签时自动 `gh release create` 把 `dist/*.apk` 挂到 Release。`build.sh` 适配 `ANDROID_HOME` / `ANDROID_SDK_ROOT`，并支持仓库 Secret `KEYSTORE_B64`（`base64 -w0 debug.keystore`）还原同一签名密钥 | workflow 尚未在 GitHub 上实际跑过（推上去后首次运行才算验证） |
+| 14 | GitHub Actions | 新增 `.github/workflows/android.yml`：push / PR 自动跑 `check.sh` + `build.sh`，上传 APK artifact；推送 `v*` 标签时自动 `gh release create` 把 `dist/*.apk` 挂到 Release。`build.sh` 适配 `ANDROID_HOME` / `ANDROID_SDK_ROOT`，并支持仓库 Secret `KEYSTORE_B64`（`base64 -w0 debug.keystore`）还原同一签名密钥 | 已在 GitHub 实际运行通过：Android CI run #4（commit `6225ba5`）`conclusion=success`，check.sh 5 步 + build.sh + 上传 artifact 全部成功 |
 | 15 | ColorOS 自检与深链 | 状态卡片新增「自检 & 系统设置」：显示通知使用权、监听服务是否已连接及连接时间（服务 `onListenerConnected/Disconnected` 写 `connected/connected_at`）、最近监听到通知的时间（`last_event`，每分钟最多写一次，避免多写盘）、拦截开关 / 观察模式；弹窗按钮「应用详情」`ACTION_APPLICATION_DETAILS_SETTINGS`、「电池优化」`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`，打不开时 Toast 提示手动路径 | 编译通过；Intent 在 ColorOS 上的实际落点**未验证** |
 | 16 | 首次安装引导 | 4 步向导（仅新装或未完成时出现，状态存 `onboard_step` / `onboard_done`）：1/4 授权（去开启→返回自动进下一步）→ 2/4 防杀（打开应用详情 / 下一步 / 跳过）→ 3/4 自检（实时状态）→ 4/4 试测（展开测试台并滚过去）。风险卡片有「重新查看上手指引」 | 编译通过；真机流程**未验证** |
 | 17 | 真机联调 | **未完成**：云主机无 KVM 跑不了模拟器，Windows 笔记本 `adb devices` 为空，无法实机安装抓日志。已写「九、真机验收清单」供主人按步骤反馈；若把手机开 USB 调试连上 Windows 笔记本可继续实机联调 | 见验收清单 |
@@ -147,7 +147,7 @@ KEYSTORE_B64="$(base64 -w0 debug.keystore)"          # 可选：CI 用同一签�
 
 - 依赖：`platforms/android-35/android.jar`、`build-tools/35.0.0`（aapt2 / d8 / zipalign / apksigner）和 JDK 17。`build.sh` 会按 `ANDROID_SDK` → `ANDROID_HOME` → `ANDROID_SDK_ROOT` → `/home/user/android-sdk` 顺序找 SDK，按 `JAVA_HOME` → `/home/user/jdk17` 找 JDK。
 - 构建流程：aapt2 compile res → aapt2 link（带 res.zip）→ javac（Java 8 字节码）→ d8 → zip 进 classes.dex → zipalign → apksigner。
-- 仓库只存放源码与脚本，不含二进制 `dist/*.apk` 与签名密钥 `debug.keystore`；APK 用 `build.sh` 生成，`debug.keystore` 在首次构建时自动创建。CI 的 `.github/workflows/android.yml` 在 push / PR 时跑 `check.sh` + `build.sh` 并上传 artifact；推送 `v*` 标签时用 `gh release create` 把 APK 挂到 Release。
+- 仓库只存放源码与脚本，不含二进制 `dist/*.apk` 与签名密钥 `debug.keystore`；APK 用 `build.sh` 生成，`debug.keystore` 在首次构建时自动创建。CI 的 `.github/workflows/android.yml` 在 push / PR 时跑 `check.sh` + `build.sh` 并上传 artifact；推送 `v*` 标签时用 `gh release create` 把 APK 挂到 Release（v1.8 的 4 次 push 均已跑通，run #4 为 `success`）。
 
 源码结构：
 
@@ -191,7 +191,8 @@ dist/净屏-v1.8.apk        本地构建产物（不入仓）
 | APK 元数据 | `aapt2 dump badging`：`versionCode=9` / `versionName=1.8`；`uses-permission` 0 个；图标 `res/mipmap-anydpi-v26/ic_launcher.xml`；APK 66,131 字节（SHA-256 `cc925944…9009`） |
 | 与 v1.1–v1.7 同签名可覆盖安装 | 证书 SHA-256 `ba2df1b0107015f24f716ce8c9e700efeca3871d9e2470d41e93122cbca69ce8` 一致 |
 | `classes.dex` 关键功能字符串 | 含 观察模式 / 免打扰时段 / 重复推送节流 / 按 App 覆盖灵敏度 / 导入预览 / 上手指引 / 自检 & 系统设置 / 显示更多 / ui_fold_ 等 |
-| GitHub Actions workflow | **未运行验证**（文件推上去后由 GitHub 执行；首次结果以 Actions 页面为准） |
+| GitHub Actions workflow | 已运行通过：Android CI run #4（`6225ba50`）`conclusion=success`（2026-12-19 06:26 CST 起），含 5 步检查、构建 APK 与上传 artifact |
+| 从 GitHub 克隆源码重新验证 | `git clone` 后 `check.sh` 5 步全部通过；`build.sh` 构建出 66,131 字节 APK（克隆环境未设 `KEYSTORE_B64`，因此用的是新生成密钥，签名与本地不同，属预期） |
 | 图标 / 浅色主题 / 边到边 insets 在真机上的渲染 | **未验证** |
 | 应用勾选器、按 App 覆盖弹窗、免打扰弹窗、测试台写入、导入文件、导入预览、引导流程、自检 Intent 在真机上的点击与表现 | **未验证** |
 | 观察模式 / 免打扰 / 节流 / 按 App 覆盖在真机真实通知上的行为 | **未验证**（逻辑层 `TestFeatures` 通过，服务层是 Android 类无法在 JVM 跑） |
